@@ -17,6 +17,7 @@ export function WeddingMenu() {
             id="menu-heading"
             title={menu.title}
             lead={menu.lead}
+            lead2={menu.lead2}
             align="center"
           />
         </Reveal>

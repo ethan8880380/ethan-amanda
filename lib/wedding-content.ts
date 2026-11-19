@@ -113,7 +113,8 @@ export const weddingContent = {
 
   menu: {
     title: "The menu",
-    lead: "Appetizers, then a buffet at the reception.",
+    lead: "Appetizers, then a buffet at the reception",
+    lead2: "Food provided by Chef Jason Vickers - Ohomous Nut Annokinam (Painting Owl) of Hassanamisco Band, Nipmuc Nation",
     courses: [
       {
         title: "Appetizers",

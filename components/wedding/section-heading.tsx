@@ -6,6 +6,7 @@ interface SectionHeadingProps {
   id?: string;
   /** Optional supporting line set beneath the title. */
   lead?: ReactNode;
+  lead2?: ReactNode;
   align?: "left" | "center";
   tone?: "ink" | "paper";
   className?: string;
@@ -15,6 +16,7 @@ export function SectionHeading({
   title,
   id,
   lead,
+  lead2,
   align = "left",
   tone = "ink",
   className,
@@ -38,15 +40,29 @@ export function SectionHeading({
       >
         {title}
       </h2>
-      {lead ? (
-        <p
-          className={cn(
-            "max-w-lg text-[1.0625rem] leading-[1.7] text-pretty",
-            isPaper ? "text-paper/70" : "text-ink/65"
-          )}
-        >
-          {lead}
-        </p>
+      {lead || lead2 ? (
+        <div className="flex flex-col gap-2">
+          {lead ? (
+            <p
+              className={cn(
+                "max-w-lg text-[1.0625rem] leading-[1.7] text-pretty",
+                isPaper ? "text-paper/70" : "text-ink/65"
+              )}
+            >
+              {lead}
+            </p>
+          ) : null}
+          {lead2 ? (
+            <p
+              className={cn(
+                "max-w-lg text-sm leading-[1.6] text-pretty",
+                isPaper ? "text-paper/55" : "text-ink/50"
+              )}
+            >
+              {lead2}
+            </p>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
