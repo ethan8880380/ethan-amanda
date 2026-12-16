@@ -1,7 +1,14 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, useTransition } from "react";
-import { ChevronDown } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from "react";
+import { Check, ChevronDown, Copy, Share2 } from "lucide-react";
 import { deleteParty, savePartyGroup } from "@/app/plan/actions";
 import { EditPartyDialog } from "@/components/planning/edit-party-dialog";
 import { cn } from "@/lib/utils";
@@ -115,6 +122,62 @@ export function GroupEditor({
   );
 }
 
+const noopSubscribe = () => () => {};
+
+function LinkActions({ link, name }: { link: string; name: string }) {
+  const [copied, setCopied] = useState(false);
+  // False on the server, real answer in the browser, with no hydration mismatch.
+  const canShare = useSyncExternalStore(
+    noopSubscribe,
+    () => typeof navigator.share === "function",
+    () => false,
+  );
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      window.prompt("Copy this link:", link);
+    }
+  }
+
+  async function share() {
+    try {
+      await navigator.share({ title: name, text: `Your link for ${name}`, url: link });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      await copy();
+    }
+  }
+
+  return (
+    <div className="rounded-2xl bg-black p-3">
+      <p className="text-sm text-[#8e8e8e]">Their link</p>
+      <p className="mt-1 break-all text-xs text-[#5c5c5c]">{link}</p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={copy}
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#fff] px-3 text-sm"
+        >
+          {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
+          {copied ? "Copied" : "Copy"}
+        </button>
+        <button
+          type="button"
+          onClick={canShare ? share : copy}
+          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blood px-3 text-sm text-[#fff] transition-colors md:hover:bg-blood-deep"
+        >
+          <Share2 className="size-4" />
+          {canShare ? "Share" : "Copy link"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function GroupForm({ party, link }: { party: GroupParty; link: string }) {
   const baseId = useId();
   const nextKey = useRef(0);
@@ -195,7 +258,7 @@ function GroupForm({ party, link }: { party: GroupParty; link: string }) {
   return (
     <div className="space-y-5 border-t border-white/10 px-4 py-5 sm:px-5">
       {error ? (
-        <p className="border-l-2 border-[#ff453a] bg-[#2c1515] px-3 py-2 text-sm text-[#ffb4ab]">
+        <p className="rounded-xl bg-[#fdecea] px-3 py-2 text-sm text-[#b42318]">
           {error}
         </p>
       ) : null}
@@ -322,7 +385,7 @@ function GroupForm({ party, link }: { party: GroupParty; link: string }) {
           Delete group
         </button>
       </div>
-      <p className="break-all text-xs text-[#6a6a6a]">{link}</p>
+      <LinkActions link={link} name={party.party_name || "our wedding"} />
 
       <EditPartyDialog
         open={detailsOpen}

@@ -47,6 +47,36 @@ export function householdNotes(
   ].join("\n");
 }
 
+const NOTE_NEGATIONS = new Set([
+  "no", "none", "nope", "nah", "nothing", "nada", "na", "nil", "dont", "not", "zero",
+]);
+const NOTE_FILLER = new Set([
+  "allergies", "allergy", "allergic", "food", "foods", "dietary", "diet", "diets",
+  "restrictions", "restriction", "needs", "need", "known", "any", "thanks", "thank",
+  "you", "we", "i", "us", "have", "has", "do", "does", "for", "here", "at", "all",
+  "to", "report", "that", "of", "know", "are", "is", "special", "requests",
+  "request", "applicable", "issues", "concerns", "our", "my", "the", "group",
+  "household", "family", "currently", "so", "far", "really", "just", "good",
+  "fine", "ok", "okay", "anything", "else", "and", "or", "either", "none",
+]);
+
+/** True for notes like "No", "None!", "N/A", "We don't have any" that say nothing. */
+export function isEmptyNote(note: string) {
+  const tokens = note
+    .toLowerCase()
+    .replace(/n\s*\/\s*a/g, "na")
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+  if (!tokens.length) return true;
+  return (
+    tokens.some((token) => NOTE_NEGATIONS.has(token)) &&
+    tokens.every((token) => NOTE_NEGATIONS.has(token) || NOTE_FILLER.has(token))
+  );
+}
+
 function validateNotes(notes: string):
   | { ok: true; value: string }
   | { ok: false; error: string } {

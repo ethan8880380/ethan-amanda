@@ -24,8 +24,10 @@ async function requireAdmin() {
   return getSupabaseAdmin();
 }
 
+// Guests, Invites and Coming all read the same party data, so refresh the whole section.
 function revalidatePlan(path = "/plan") {
   revalidatePath(path);
+  revalidatePath("/plan", "layout");
 }
 
 async function replaceTimelineFromSite(db: SupabaseClient) {
@@ -372,6 +374,115 @@ export async function savePartyAddress(input: {
   revalidatePlan("/plan/guests");
   revalidatePlan("/plan/mail");
   revalidatePlan();
+}
+
+export async function updatePartyRsvp(input: {
+  partyId: string;
+  notes: string;
+  guests: Array<{ id: string; attending: "yes" | "no" }>;
+}) {
+  const db = await requireAdmin();
+  const notes = input.notes.trim();
+  if (notes.length > 400) {
+    return { ok: false as const, error: "Notes need to be 400 characters or fewer." };
+  }
+  if (
+    !input.guests.length ||
+    input.guests.some(
+      (guest) => guest.attending !== "yes" && guest.attending !== "no",
+    )
+  ) {
+    return { ok: false as const, error: "Choose yes or no for each person." };
+  }
+
+  const { data: existing, error: existingError } = await db
+    .from("guests")
+    .select("id")
+    .eq("party_id", input.partyId);
+  if (existingError) {
+    return { ok: false as const, error: "Couldn't save that reply." };
+  }
+
+  const existingIds = new Set((existing ?? []).map((guest) => guest.id));
+  const incomingIds = new Set(input.guests.map((guest) => guest.id));
+  const sameGuests =
+    existingIds.size === incomingIds.size &&
+    [...existingIds].every((id) => incomingIds.has(id));
+  if (!sameGuests) {
+    return {
+      ok: false as const,
+      error: "That group changed. Refresh and try again.",
+    };
+  }
+
+  const guestResults = await Promise.all(
+    input.guests.map((guest) =>
+      db
+        .from("guests")
+        .update({ attending: guest.attending === "yes" })
+        .eq("id", guest.id)
+        .eq("party_id", input.partyId),
+    ),
+  );
+  if (guestResults.some((result) => result.error)) {
+    return { ok: false as const, error: "Couldn't save that reply." };
+  }
+
+  const { data: party, error: partyReadError } = await db
+    .from("parties")
+    .select("rsvp_submitted_at")
+    .eq("id", input.partyId)
+    .single();
+  if (partyReadError) {
+    return { ok: false as const, error: "Couldn't save that reply." };
+  }
+
+  const anyAttending = input.guests.some((guest) => guest.attending === "yes");
+  const { error: partyError } = await db
+    .from("parties")
+    .update({
+      food_allergies: notes || null,
+      rsvp_status: anyAttending ? "attending" : "declined",
+      rsvp_submitted_at: party.rsvp_submitted_at ?? new Date().toISOString(),
+    })
+    .eq("id", input.partyId);
+  if (partyError) {
+    return { ok: false as const, error: "Couldn't save that reply." };
+  }
+
+  revalidatePlan("/plan/rsvp");
+  revalidatePlan("/plan/guests");
+  revalidatePlan("/plan/prints");
+  revalidatePlan();
+  return { ok: true as const };
+}
+
+export async function clearPartyRsvp(partyId: string) {
+  const db = await requireAdmin();
+  const { error: guestError } = await db
+    .from("guests")
+    .update({ attending: null })
+    .eq("party_id", partyId);
+  if (guestError) {
+    return { ok: false as const, error: "Couldn't clear that reply." };
+  }
+
+  const { error: partyError } = await db
+    .from("parties")
+    .update({
+      rsvp_status: "pending",
+      rsvp_submitted_at: null,
+    })
+    .eq("id", partyId);
+  if (partyError) {
+    return { ok: false as const, error: "Couldn't clear that reply." };
+  }
+
+  revalidatePlan("/plan/rsvp");
+  revalidatePlan("/plan/guests");
+  revalidatePlan("/plan/prints");
+  revalidatePlan();
+  return { ok: true as const };
 }
 
 export async function savePartyGroup(input: {

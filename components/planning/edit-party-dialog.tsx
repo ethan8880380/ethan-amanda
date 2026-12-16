@@ -105,7 +105,7 @@ export function EditPartyDialog({
       className="grid gap-4"
     >
       {error ? (
-        <p className="border-l-2 border-[#ff453a] bg-[#2c1515] px-3 py-2 text-sm text-[#ffb4ab]">
+        <p className="rounded-xl bg-[#fdecea] px-3 py-2 text-sm text-[#b42318]">
           {error}
         </p>
       ) : null}

@@ -196,7 +196,7 @@ export async function submitWeddingRSVP(input: {
       console.error("Failed to send wedding RSVP email:", emailError);
     }
 
-    revalidatePath("/plan/guests");
+    revalidatePath("/plan", "layout");
     revalidatePath("/plan");
     return { success: true };
   } catch (error) {
@@ -407,7 +407,7 @@ export async function submitGroupRsvp(input: {
       console.error("Failed to send wedding RSVP email:", emailError);
     }
 
-    revalidatePath("/plan/guests");
+    revalidatePath("/plan", "layout");
     revalidatePath("/plan");
     return { success: true };
   } catch (error) {

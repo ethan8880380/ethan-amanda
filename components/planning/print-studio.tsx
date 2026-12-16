@@ -196,7 +196,7 @@ export function PrintStudio({ guests }: { guests: PrintGuest[] }) {
 
   return (
     <div>
-      <div className="no-print mx-auto max-w-6xl px-5 pb-28 pt-6">
+      <div className="no-print mx-auto max-w-6xl px-5 pb-32 pt-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-[2rem] leading-none">Prints</h1>
@@ -214,7 +214,7 @@ export function PrintStudio({ guests }: { guests: PrintGuest[] }) {
               type="button"
               onClick={() => window.print()}
               disabled={!canPrint || !hydrated}
-              className="bg-white px-4 py-2.5 text-sm disabled:opacity-40"
+              className="min-h-11 rounded-xl bg-white px-5 py-2.5 text-sm disabled:opacity-40"
             >
               Print
             </button>
@@ -228,10 +228,10 @@ export function PrintStudio({ guests }: { guests: PrintGuest[] }) {
               type="button"
               onClick={() => setTab(item.id)}
               className={cn(
-                "shrink-0 border-b px-3 py-2 text-sm",
+                "shrink-0 rounded-xl px-3 py-2 text-sm",
                 tab === item.id
-                  ? "border-[#141414] text-[#141414]"
-                  : "border-transparent text-[#8e8e8e]",
+                  ? "bg-blood text-[#fff]"
+                  : "text-[#5c5c5c]",
               )}
             >
               {item.label}
@@ -271,7 +271,7 @@ export function PrintStudio({ guests }: { guests: PrintGuest[] }) {
                   <PrintSheets piece={printPiece} plan={plan} roster={roster} />
                 </Preview>
               ) : (
-                <div className="mt-2 grid min-h-[28rem] place-items-center bg-[#f0f0f0] text-sm text-[#5c5c5c]">
+                <div className="mt-2 grid min-h-[28rem] place-items-center rounded-2xl bg-[#f0f0f0] text-sm text-[#5c5c5c]">
                   Loading the prints…
                 </div>
               )}
@@ -347,7 +347,7 @@ function Preview({
     pages * heightIn * 96 * scale + Math.max(0, pages - 1) * gap * scale;
 
   return (
-    <div ref={ref} className="bg-[#f0f0f0] px-4 py-6">
+    <div ref={ref} className="rounded-2xl bg-[#f0f0f0] px-4 py-6">
       <p className="mb-4 text-center text-sm text-[#5c534c]">{caption}</p>
       <div className="relative mx-auto" style={{ height, width: widthIn * 96 * scale }}>
         <div
@@ -544,7 +544,7 @@ function SignTools({
       </p>
       <CardPaperControl value={cardPaper} onChange={onCardPaper} />
       {signs.map((sign) => (
-        <fieldset key={sign.id} className="grid gap-2 border border-[#e4e4e4] p-3">
+        <fieldset key={sign.id} className="grid gap-2 rounded-xl border border-[#e4e4e4] p-3">
           <label className="grid gap-1 text-xs text-[#5c5c5c]">
             Small line
             <input
@@ -631,7 +631,7 @@ function TextButton({
     <button
       type="button"
       onClick={onClick}
-      className="border border-[#141414] px-3 py-2 text-sm"
+      className="min-h-10 rounded-xl border border-[#141414] px-3 py-2 text-sm"
     >
       {children}
     </button>
@@ -648,14 +648,14 @@ function Segmented<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="flex bg-[#161616] p-1">
+    <div className="flex rounded-xl bg-[#161616] p-1">
       {options.map((option) => (
         <button
           key={option.value}
           type="button"
           onClick={() => onChange(option.value)}
           className={cn(
-            "flex-1 px-3 py-2 text-sm",
+            "flex-1 rounded-lg px-3 py-2 text-sm",
             value === option.value ? "bg-white" : "text-[#5c5c5c]",
           )}
         >
