@@ -40,6 +40,8 @@ interface DraftGuest {
   key: string;
   id: string | null;
   name: string;
+  /** The saved placeholder ("Plus one", "Guest") for an unnamed plus one, kept if the name stays blank. */
+  fallbackName: string | null;
   isPlusOne: boolean;
   attending: boolean | null;
   dietaryNotes: string | null;
@@ -55,6 +57,29 @@ interface GroupEditorProps {
 const fieldClass =
   "w-full rounded-2xl border border-white/10 bg-black px-3 py-3 text-base";
 
+// Same placeholder names the guest RSVP treats as "name not known yet".
+const PLACEHOLDER_NAME = /^(plus one|guest|\+1)$/i;
+
+function toDraft(guest: {
+  id: string;
+  full_name: string;
+  is_plus_one: boolean;
+  attending?: boolean | null;
+  dietary_notes?: string | null;
+}): DraftGuest {
+  const placeholder =
+    guest.is_plus_one && PLACEHOLDER_NAME.test(guest.full_name.trim());
+  return {
+    key: guest.id,
+    id: guest.id,
+    name: placeholder ? "" : guest.full_name,
+    fallbackName: placeholder ? guest.full_name : null,
+    isPlusOne: guest.is_plus_one,
+    attending: guest.attending ?? null,
+    dietaryNotes: guest.dietary_notes ?? null,
+  };
+}
+
 function sortedGuests(party: GroupParty): DraftGuest[] {
   return [...(party.guests ?? [])]
     .sort((a, b) => {
@@ -63,22 +88,46 @@ function sortedGuests(party: GroupParty): DraftGuest[] {
       if (a.is_plus_one !== b.is_plus_one) return a.is_plus_one ? 1 : -1;
       return a.full_name.localeCompare(b.full_name);
     })
-    .map((guest) => ({
-      key: guest.id,
-      id: guest.id,
-      name: guest.full_name,
-      isPlusOne: guest.is_plus_one,
-      attending: guest.attending,
-      dietaryNotes: guest.dietary_notes,
-    }));
+    .map(toDraft);
+}
+
+/** A plus one belongs to the person right before them; otherwise no one is bringing them. */
+function hasHost(guests: DraftGuest[], index: number) {
+  const previous = guests[index - 1];
+  return Boolean(guests[index]?.isPlusOne && previous && !previous.isPlusOne);
+}
+
+function plusOneOf(guests: DraftGuest[], index: number) {
+  const next = guests[index + 1];
+  return !guests[index]?.isPlusOne && next?.isPlusOne ? next : null;
+}
+
+function firstName(name: string) {
+  return name.trim().split(/\s+/)[0] || "Their";
 }
 
 function memberLine(party: GroupParty) {
   const guests = sortedGuests(party);
   if (!guests.length) return "No one in this group yet";
   return guests
-    .map((guest) => (guest.isPlusOne ? `${guest.name} (plus one)` : guest.name))
+    .flatMap((guest, index) => {
+      if (guest.isPlusOne && hasHost(guests, index)) return [];
+      if (guest.isPlusOne) return [`${guest.name || "Unnamed"} (plus one)`];
+      const plusOne = plusOneOf(guests, index);
+      if (!plusOne) return [guest.name];
+      return [`${guest.name} + ${plusOne.name || "plus one"}`];
+    })
     .join(", ");
+}
+
+/** Removing someone who already replied deletes that reply on save, so ask first. */
+function confirmRemoval(removing: DraftGuest[]) {
+  const replied = removing.filter((guest) => guest.id && guest.attending !== null);
+  if (!replied.length) return true;
+  const names = replied.map((guest) => guest.name || "their plus one").join(" and ");
+  return window.confirm(
+    `${names} already replied. Saving will delete that reply. Remove anyway?`,
+  );
 }
 
 function replyLabel(guest: DraftGuest) {
@@ -202,22 +251,54 @@ function GroupForm({ party, link }: { party: GroupParty; link: string }) {
     );
   }
 
-  function addGuest(isPlusOne: boolean) {
-    if (guests.length >= 10) return;
+  function newDraft(isPlusOne: boolean): DraftGuest {
     nextKey.current += 1;
-    const key = `new-${nextKey.current}`;
-    focusKey.current = key;
-    setGuests((current) => [
-      ...current,
-      {
-        key,
-        id: null,
-        name: "",
-        isPlusOne,
-        attending: null,
-        dietaryNotes: null,
-      },
-    ]);
+    return {
+      key: `new-${nextKey.current}`,
+      id: null,
+      name: "",
+      fallbackName: null,
+      isPlusOne,
+      attending: null,
+      dietaryNotes: null,
+    };
+  }
+
+  function addPerson() {
+    if (guests.length >= 10) return;
+    const draft = newDraft(false);
+    focusKey.current = draft.key;
+    setGuests((current) => [...current, draft]);
+  }
+
+  function setBringingPlusOne(hostKey: string, bringing: boolean) {
+    const index = guests.findIndex((guest) => guest.key === hostKey);
+    if (index < 0) return;
+    const existing = plusOneOf(guests, index);
+    if (bringing) {
+      if (existing || guests.length >= 10) return;
+      const draft = newDraft(true);
+      focusKey.current = draft.key;
+      setGuests((current) => [
+        ...current.slice(0, index + 1),
+        draft,
+        ...current.slice(index + 1),
+      ]);
+      return;
+    }
+    if (!existing || !confirmRemoval([existing])) return;
+    setGuests((current) => current.filter((guest) => guest.key !== existing.key));
+  }
+
+  function removeGuest(key: string) {
+    const index = guests.findIndex((guest) => guest.key === key);
+    if (index < 0) return;
+    const guest = guests[index];
+    const plusOne = plusOneOf(guests, index);
+    const removing = plusOne ? [guest, plusOne] : [guest];
+    if (!confirmRemoval(removing)) return;
+    const keys = new Set(removing.map((item) => item.key));
+    setGuests((current) => current.filter((item) => !keys.has(item.key)));
   }
 
   function saveGroup() {
@@ -230,7 +311,11 @@ function GroupForm({ party, link }: { party: GroupParty; link: string }) {
           contact_email: email,
           guests: guests.map((guest) => ({
             id: guest.id,
-            full_name: guest.name,
+            // A plus one with no name yet keeps its saved placeholder (or "Plus one"),
+            // which the guest RSVP shows as an unnamed plus one.
+            full_name:
+              guest.name.trim() ||
+              (guest.isPlusOne ? guest.fallbackName || "Plus one" : ""),
             is_plus_one: guest.isPlusOne,
           })),
         });
@@ -239,14 +324,11 @@ function GroupForm({ party, link }: { party: GroupParty; link: string }) {
         setGuests(
           saved.guests.map((guest) => {
             const previous = guests.find((item) => item.id === guest.id);
-            return {
-              key: guest.id,
-              id: guest.id,
-              name: guest.full_name,
-              isPlusOne: guest.is_plus_one,
+            return toDraft({
+              ...guest,
               attending: previous?.attending ?? null,
-              dietaryNotes: previous?.dietaryNotes ?? null,
-            };
+              dietary_notes: previous?.dietaryNotes ?? null,
+            });
           }),
         );
       } catch (err) {
@@ -285,69 +367,94 @@ function GroupForm({ party, link }: { party: GroupParty; link: string }) {
       </div>
 
       <ul className="space-y-3">
-        {guests.map((guest, index) => (
-          <li
-            key={guest.key}
-            className="grid gap-2 rounded-2xl bg-black p-3 sm:grid-cols-[1fr_auto_auto] sm:items-center"
-          >
-            <label className="text-sm">
-              <span className="text-[#8e8e8e]">
-                {guest.isPlusOne ? "Plus one" : `Person ${index + 1}`}
-              </span>
-              <input
+        {guests.map((guest, index) => {
+          // Attached plus ones render inside their host's card.
+          if (guest.isPlusOne && hasHost(guests, index)) return null;
+
+          if (guest.isPlusOne) {
+            return (
+              <li key={guest.key} className="space-y-2 rounded-2xl bg-black p-3">
+                <GuestNameField
+                  id={`${baseId}-${guest.key}-name`}
+                  label="Plus one"
+                  guest={guest}
+                  placeholder="Their name, if you know it"
+                  onName={(name) => updateGuest(guest.key, { name })}
+                />
+                <p className="text-sm text-[#5c5c5c]">
+                  Marked as a plus one, but no one here is bringing them.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => updateGuest(guest.key, { isPlusOne: false })}
+                    className="min-h-10 rounded-xl border border-white/15 bg-[#fff] px-3 text-sm"
+                  >
+                    Make main guest
+                  </button>
+                  <RemoveButton onClick={() => removeGuest(guest.key)} />
+                </div>
+              </li>
+            );
+          }
+
+          const personNumber =
+            guests.slice(0, index + 1).filter((item) => !item.isPlusOne).length;
+          const plusOne = plusOneOf(guests, index);
+          return (
+            <li key={guest.key} className="rounded-2xl bg-black p-3">
+              <GuestNameField
                 id={`${baseId}-${guest.key}-name`}
-                value={guest.name}
-                onChange={(event) => updateGuest(guest.key, { name: event.target.value })}
-                placeholder={guest.isPlusOne ? "Their name" : "Full name"}
-                className={cn("mt-1", fieldClass)}
+                label={`Person ${personNumber}`}
+                guest={guest}
+                placeholder="Full name"
+                onName={(name) => updateGuest(guest.key, { name })}
               />
-              <span className="mt-1 block text-xs text-[#6a6a6a]">
-                {replyLabel(guest)}
-                {guest.dietaryNotes ? ` · ${guest.dietaryNotes}` : ""}
-              </span>
-            </label>
-            <label className="flex min-h-11 items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={guest.isPlusOne}
-                onChange={(event) =>
-                  updateGuest(guest.key, { isPlusOne: event.target.checked })
-                }
-                className="size-4 accent-white"
-              />
-              Plus one
-            </label>
-            <button
-              type="button"
-              onClick={() =>
-                setGuests((current) => current.filter((item) => item.key !== guest.key))
-              }
-              className="min-h-11 px-2 text-left text-xs uppercase tracking-[0.14em] text-[#ff453a]"
-            >
-              Remove
-            </button>
-          </li>
-        ))}
+              <div className="mt-2 flex items-center justify-between gap-3">
+                <label className="flex min-h-11 items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(plusOne)}
+                    disabled={!plusOne && guests.length >= 10}
+                    onChange={(event) =>
+                      setBringingPlusOne(guest.key, event.target.checked)
+                    }
+                    className="size-4"
+                  />
+                  Bringing a plus one
+                </label>
+                <RemoveButton onClick={() => removeGuest(guest.key)} />
+              </div>
+
+              {plusOne ? (
+                <div className="mt-1 border-l-2 border-[#d9d9d9] pl-3">
+                  <GuestNameField
+                    id={`${baseId}-${plusOne.key}-name`}
+                    label={`${guest.name.trim() ? `${firstName(guest.name)}'s` : "Their"} plus one`}
+                    guest={plusOne}
+                    placeholder="Their name, if you know it"
+                    onName={(name) => updateGuest(plusOne.key, { name })}
+                  />
+                  {!plusOne.name.trim() ? (
+                    <p className="mt-1 text-xs text-[#5c5c5c]">
+                      Leave blank and they can add the name when they RSVP.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
 
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <button
-          type="button"
-          onClick={() => addGuest(false)}
-          disabled={guests.length >= 10}
-          className="min-h-11 flex-1 rounded-full border border-white/15 px-3 text-xs uppercase tracking-[0.16em] disabled:opacity-40"
-        >
-          Add person
-        </button>
-        <button
-          type="button"
-          onClick={() => addGuest(true)}
-          disabled={guests.length >= 10}
-          className="min-h-11 flex-1 rounded-full border border-white/15 px-3 text-xs uppercase tracking-[0.16em] disabled:opacity-40"
-        >
-          Add plus one
-        </button>
-      </div>
+      <button
+        type="button"
+        onClick={addPerson}
+        disabled={guests.length >= 10}
+        className="min-h-11 w-full rounded-full border border-white/15 px-3 text-sm disabled:opacity-40"
+      >
+        Add person
+      </button>
 
       <div className="flex flex-col gap-2 border-t border-white/10 pt-4 sm:flex-row sm:items-center">
         <button
@@ -395,5 +502,50 @@ function GroupForm({ party, link }: { party: GroupParty; link: string }) {
         guests={party.guests ?? []}
       />
     </div>
+  );
+}
+
+function GuestNameField({
+  id,
+  label,
+  guest,
+  placeholder,
+  onName,
+}: {
+  id: string;
+  label: string;
+  guest: DraftGuest;
+  placeholder: string;
+  onName: (name: string) => void;
+}) {
+  return (
+    <label className="block text-sm">
+      <span className="text-[#8e8e8e]">{label}</span>
+      <input
+        id={id}
+        value={guest.name}
+        onChange={(event) => onName(event.target.value)}
+        placeholder={placeholder}
+        className={cn("mt-1", fieldClass)}
+      />
+      {guest.id ? (
+        <span className="mt-1 block text-xs text-[#6a6a6a]">
+          {replyLabel(guest)}
+          {guest.dietaryNotes ? ` · ${guest.dietaryNotes}` : ""}
+        </span>
+      ) : null}
+    </label>
+  );
+}
+
+function RemoveButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="min-h-10 px-2 text-sm text-[#b42318]"
+    >
+      Remove
+    </button>
   );
 }
