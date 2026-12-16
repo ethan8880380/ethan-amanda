@@ -4,6 +4,7 @@ import {
   compareNames,
   directoryLetter,
   isNumericTable,
+  lastFirst,
   seatingColumns,
   signTitleSize,
   tableMark,
@@ -203,7 +204,7 @@ function PosterName({
         color: "#000",
       }}
     >
-      <span className="shrink-0">{guest.fullName}</span>
+      <span className="shrink-0">{lastFirst(guest.fullName)}</span>
       {guest.tableLabel ? (
         <>
           <span
@@ -339,7 +340,7 @@ function TableGrid({
                   color: "#000",
                 }}
               >
-                {guest.fullName}
+                {lastFirst(guest.fullName)}
               </li>
             ))}
           </ul>

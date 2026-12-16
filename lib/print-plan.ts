@@ -96,6 +96,11 @@ export function splitPersonName(fullName: string) {
   };
 }
 
+export function lastFirst(fullName: string) {
+  const { first, last } = splitPersonName(fullName);
+  return first ? `${last}, ${first}` : last;
+}
+
 export function compareNames(a: string, b: string) {
   const left = splitPersonName(a);
   const right = splitPersonName(b);

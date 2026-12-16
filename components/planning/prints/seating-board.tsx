@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, type DragEvent } from "react";
+import { useEffect, useState, type DragEvent, type ReactNode } from "react";
 import {
   TABLE_SEAT_LIMIT,
   compareNames,
   isPrintableGuest,
+  lastFirst,
   seatsTaken,
   type PrintGuest,
   type PrintPlan,
@@ -15,6 +16,7 @@ import { cn } from "@/lib/utils";
 type GuestDrag = { kind: "guests"; guestIds: string[] };
 type TableDrag = { kind: "table"; tableId: string };
 type DragState = GuestDrag | TableDrag;
+type Picking = { guestIds: string[]; title: string };
 
 export function SeatingBoard({
   plan,
@@ -35,6 +37,7 @@ export function SeatingBoard({
   const [over, setOver] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [blockedId, setBlockedId] = useState<string | null>(null);
+  const [picking, setPicking] = useState<Picking | null>(null);
 
   const eligible = guests.filter((guest) =>
     isPrintableGuest(guest, plan.includePending),
@@ -119,6 +122,14 @@ export function SeatingBoard({
     finishDrag();
   }
 
+  function pick(tableId: string | null) {
+    if (!picking) return;
+    if (tableId && wouldExceed(tableId, picking.guestIds)) return;
+    setBlockedId(null);
+    onPlace(picking.guestIds, tableId);
+    setPicking(null);
+  }
+
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -130,7 +141,11 @@ export function SeatingBoard({
               : ""}
           </p>
           <p className="mt-1 text-sm text-[#5c5c5c]">
-            Drag a name onto a table. Drag a party to move everyone in it.
+            <span className="md:hidden">Tap a name to choose its table.</span>
+            <span className="hidden md:inline">
+              Drag a name onto a table, or click it to choose. Drag a party to move
+              everyone in it.
+            </span>{" "}
             Each table seats {TABLE_SEAT_LIMIT}.
           </p>
         </div>
@@ -138,7 +153,7 @@ export function SeatingBoard({
           <button
             type="button"
             onClick={() => onAddTables(1)}
-            className="border border-[#141414] px-3 py-2 text-sm"
+            className="min-h-10 rounded-xl border border-[#141414] px-3 py-2 text-sm"
           >
             Add table
           </button>
@@ -146,7 +161,7 @@ export function SeatingBoard({
             <button
               type="button"
               onClick={() => onAddTables(8)}
-              className="border border-[#141414] px-3 py-2 text-sm"
+              className="min-h-10 rounded-xl border border-[#141414] px-3 py-2 text-sm"
             >
               Add 8
             </button>
@@ -164,47 +179,64 @@ export function SeatingBoard({
           />
           Include guests who haven’t responded
         </label>
-        <label className="grid min-w-48 flex-1 gap-1 text-sm text-[#5c5c5c] sm:max-w-xs">
+        <label className="grid w-full gap-1 text-sm text-[#5c5c5c] sm:w-auto sm:min-w-48 sm:max-w-xs sm:flex-1">
           Search
           <input
+            type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Name or party"
-            className="px-3 py-2 text-sm text-[#141414]"
+            className="px-3 py-2 text-base text-[#141414] md:text-sm"
           />
         </label>
       </div>
 
-      <div className="grid grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)] items-start gap-3">
+      <div className="grid items-start gap-3 md:grid-cols-[minmax(12rem,18rem)_minmax(0,1fr)]">
         <section
           onDragOver={(event) => allowDrop(event, "pool")}
           onDragLeave={leaveDrop}
           onDrop={dropOnPool}
           className={cn(
-            "sticky top-20 flex max-h-[calc(100dvh-11rem)] min-h-64 min-w-0 flex-col rounded-2xl bg-[#161616] p-3",
+            "flex max-h-[55dvh] min-w-0 flex-col rounded-2xl bg-[#161616] p-3 md:sticky md:top-20 md:max-h-[calc(100dvh-11rem)] md:min-h-64",
             over === "pool" && drag?.kind === "guests" && "outline outline-2 outline-[#141414]",
           )}
         >
-          <header className="px-1 pb-3">
+          <header className="flex items-baseline justify-between gap-2 px-1 pb-3">
             <h2 className="text-lg leading-none">Not seated</h2>
-            <p className="mt-1 text-xs text-[#5c5c5c]">{unseatedCount}</p>
+            <p className="text-xs text-[#5c5c5c]">{unseatedCount}</p>
           </header>
-          <div className="grid min-h-40 gap-4 overflow-auto pr-1">
+          <div className="grid gap-4 overflow-auto overscroll-contain pr-1 md:min-h-40">
             {parties.map((party) => (
               <div key={party.id} className="grid gap-2">
-                <div
-                  draggable
-                  onDragStart={(event) => {
-                    event.stopPropagation();
-                    startDrag(event, {
-                      kind: "guests",
-                      guestIds: party.guests.map((guest) => guest.id),
-                    });
-                  }}
-                  onDragEnd={finishDrag}
-                  className="cursor-grab px-1 active:cursor-grabbing"
-                >
-                  <p className="text-sm">{party.name}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div
+                    draggable
+                    onDragStart={(event) => {
+                      event.stopPropagation();
+                      startDrag(event, {
+                        kind: "guests",
+                        guestIds: party.guests.map((guest) => guest.id),
+                      });
+                    }}
+                    onDragEnd={finishDrag}
+                    className="min-w-0 cursor-grab px-1 active:cursor-grabbing"
+                  >
+                    <p className="truncate text-sm">{party.name}</p>
+                  </div>
+                  {party.guests.length > 1 ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPicking({
+                          guestIds: party.guests.map((guest) => guest.id),
+                          title: `${party.name} (${party.guests.length})`,
+                        })
+                      }
+                      className="min-h-9 shrink-0 px-2 text-xs text-[#5c5c5c] underline underline-offset-2"
+                    >
+                      Seat all
+                    </button>
+                  ) : null}
                 </div>
                 {party.guests.map((guest) => (
                   <GuestChip
@@ -217,6 +249,9 @@ export function SeatingBoard({
                       startDrag(event, { kind: "guests", guestIds: [guest.id] });
                     }}
                     onDragEnd={finishDrag}
+                    onPick={() =>
+                      setPicking({ guestIds: [guest.id], title: lastFirst(guest.fullName) })
+                    }
                   />
                 ))}
               </div>
@@ -233,8 +268,8 @@ export function SeatingBoard({
           </div>
         </section>
 
-        <div className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(13.5rem,1fr))] items-start gap-3">
-        {plan.tables.map((table) => {
+        <div className="grid min-w-0 grid-cols-1 items-start gap-3 min-[34rem]:grid-cols-2 md:grid-cols-[repeat(auto-fill,minmax(13.5rem,1fr))]">
+        {plan.tables.map((table, index) => {
           const seated = table.guestIds
             .map((id) => byId.get(id) ?? guests.find((guest) => guest.id === id))
             .filter((guest): guest is PrintGuest => Boolean(guest))
@@ -256,13 +291,13 @@ export function SeatingBoard({
               onDragLeave={leaveDrop}
               onDrop={(event) => dropOnTable(event, table.id)}
               className={cn(
-                "flex max-h-80 min-h-48 min-w-0 flex-col rounded-2xl bg-[#161616] p-3",
+                "flex min-w-0 flex-col rounded-2xl bg-[#161616] p-3 md:max-h-80 md:min-h-48",
                 highlighted && "outline outline-2 outline-[#141414]",
                 tooMany && "outline outline-2 outline-[#8a3a3a]",
                 drag?.kind === "table" && drag.tableId === table.id && "opacity-50",
               )}
             >
-              <header className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 pb-3">
+              <header className="flex items-center gap-1 pb-2">
                 <span
                   draggable
                   role="button"
@@ -272,7 +307,7 @@ export function SeatingBoard({
                     startDrag(event, { kind: "table", tableId: table.id });
                   }}
                   onDragEnd={finishDrag}
-                  className="cursor-grab px-1 text-[#5c5c5c] active:cursor-grabbing"
+                  className="hidden cursor-grab px-1 text-[#5c5c5c] active:cursor-grabbing md:inline"
                 >
                   ↕
                 </span>
@@ -282,15 +317,30 @@ export function SeatingBoard({
                   onChange={(event) =>
                     renameTable(plan.tables, table.id, event.target.value.slice(0, 40), onPlan)
                   }
-                  className="min-w-0 px-2 py-1.5 text-sm text-[#141414]"
+                  className="min-w-0 flex-1 px-2 py-1.5 text-base text-[#141414] md:text-sm"
                 />
-                <button
-                  type="button"
+                <IconButton
+                  label={`Move ${table.label} earlier`}
+                  disabled={index === 0}
+                  onClick={() => moveTable(plan.tables, table.id, -1, onPlan)}
+                  className="md:hidden"
+                >
+                  ↑
+                </IconButton>
+                <IconButton
+                  label={`Move ${table.label} later`}
+                  disabled={index === plan.tables.length - 1}
+                  onClick={() => moveTable(plan.tables, table.id, 1, onPlan)}
+                  className="md:hidden"
+                >
+                  ↓
+                </IconButton>
+                <IconButton
+                  label={`Remove ${table.label}`}
                   onClick={() => removeTable(plan.tables, table.id, onPlan)}
-                  className="px-1 text-sm text-[#5c5c5c]"
                 >
                   ×
-                </button>
+                </IconButton>
               </header>
               <p
                 className={cn(
@@ -301,7 +351,7 @@ export function SeatingBoard({
                 {count} of {TABLE_SEAT_LIMIT}
                 {tooMany ? ` · a table seats ${TABLE_SEAT_LIMIT}` : ""}
               </p>
-              <div className="grid min-h-40 content-start gap-2 overflow-auto pr-1">
+              <div className="grid grid-cols-2 content-start gap-2 min-[34rem]:grid-cols-1 md:min-h-40 md:overflow-auto md:pr-1">
                 {seated.map((guest) => (
                   <GuestChip
                     key={guest.id}
@@ -312,10 +362,16 @@ export function SeatingBoard({
                       startDrag(event, { kind: "guests", guestIds: [guest.id] })
                     }
                     onDragEnd={finishDrag}
+                    onPick={() =>
+                      setPicking({ guestIds: [guest.id], title: lastFirst(guest.fullName) })
+                    }
                   />
                 ))}
                 {!seated.length ? (
-                  <p className="px-1 text-sm text-[#5c5c5c]">Drop names here.</p>
+                  <p className="col-span-full px-1 text-sm text-[#5c5c5c]">
+                    <span className="md:hidden">No one here yet.</span>
+                    <span className="hidden md:inline">Drop names here.</span>
+                  </p>
                 ) : null}
               </div>
             </section>
@@ -323,6 +379,18 @@ export function SeatingBoard({
         })}
         </div>
       </div>
+
+      {picking ? (
+        <TablePicker
+          picking={picking}
+          tables={plan.tables}
+          guests={guests}
+          wouldExceed={wouldExceed}
+          onPick={pick}
+          onAddTable={() => onAddTables(1)}
+          onClose={() => setPicking(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -333,25 +401,171 @@ function GuestChip({
   fading,
   onDragStart,
   onDragEnd,
+  onPick,
 }: {
   guest: PrintGuest;
   muted?: string;
   fading: boolean;
   onDragStart: (event: DragEvent) => void;
   onDragEnd: () => void;
+  onPick: () => void;
 }) {
   return (
     <div
       draggable
+      role="button"
+      tabIndex={0}
       onDragStart={onDragStart}
       onDragEnd={onDragEnd}
+      onClick={onPick}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onPick();
+        }
+      }}
       className={cn(
-        "cursor-grab border border-[#e4e4e4] bg-[#f7f7f7] px-3 py-2 active:cursor-grabbing",
+        "min-w-0 cursor-grab select-none border border-[#e4e4e4] bg-[#f7f7f7] px-3 py-2 active:cursor-grabbing active:bg-[#ececec]",
         fading && "opacity-40",
       )}
     >
-      <p className="text-sm text-[#141414]">{guest.fullName}</p>
-      {muted ? <p className="text-xs text-[#5c5c5c]">{muted}</p> : null}
+      <p className="break-words text-sm text-[#141414]">{lastFirst(guest.fullName)}</p>
+      {muted ? <p className="truncate text-xs text-[#5c5c5c]">{muted}</p> : null}
+    </div>
+  );
+}
+
+function IconButton({
+  label,
+  onClick,
+  disabled,
+  className,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "grid size-10 shrink-0 place-items-center text-base text-[#5c5c5c] disabled:opacity-30 md:size-8 md:text-sm",
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function TablePicker({
+  picking,
+  tables,
+  guests,
+  wouldExceed,
+  onPick,
+  onAddTable,
+  onClose,
+}: {
+  picking: Picking;
+  tables: PrintTable[];
+  guests: PrintGuest[];
+  wouldExceed: (tableId: string, guestIds: string[]) => boolean;
+  onPick: (tableId: string | null) => void;
+  onAddTable: () => void;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const anySeated = tables.some((table) =>
+    picking.guestIds.some((id) => table.guestIds.includes(id)),
+  );
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/30 sm:items-center sm:p-6"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Choose a table for ${picking.title}`}
+        onClick={(event) => event.stopPropagation()}
+        className="flex max-h-[85dvh] w-full flex-col rounded-t-2xl bg-[#161616] pb-[max(env(safe-area-inset-bottom),0.75rem)] sm:max-w-sm sm:rounded-2xl sm:pb-3"
+      >
+        <header className="flex items-start justify-between gap-3 px-4 pb-2 pt-4">
+          <div className="min-w-0">
+            <p className="text-xs text-[#5c5c5c]">Choose a table for</p>
+            <h2 className="mt-1 break-words text-lg leading-tight">{picking.title}</h2>
+          </div>
+          <IconButton label="Close" onClick={onClose}>
+            ×
+          </IconButton>
+        </header>
+
+        <div className="grid gap-1.5 overflow-auto overscroll-contain px-3 pb-2">
+          {tables.map((table) => {
+            const here = picking.guestIds.every((id) => table.guestIds.includes(id));
+            const full = !here && wouldExceed(table.id, picking.guestIds);
+            const count = seatsTaken(table.guestIds, guests);
+            return (
+              <button
+                key={table.id}
+                type="button"
+                disabled={full || here}
+                onClick={() => onPick(table.id)}
+                className={cn(
+                  "flex min-h-12 items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left text-sm",
+                  here ? "border-[#141414]" : "border-[#e4e4e4]",
+                  full && "opacity-40",
+                )}
+              >
+                <span className="min-w-0 truncate text-[#141414]">
+                  {table.label.trim() || "Untitled table"}
+                </span>
+                <span className="shrink-0 text-xs text-[#5c5c5c]">
+                  {here ? "Seated here" : full ? "Full" : `${count} of ${TABLE_SEAT_LIMIT}`}
+                </span>
+              </button>
+            );
+          })}
+          {!tables.length ? (
+            <p className="px-1 py-2 text-sm text-[#5c5c5c]">No tables yet.</p>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap gap-2 border-t border-[#e4e4e4] px-3 pt-3">
+          <button
+            type="button"
+            onClick={onAddTable}
+            className="min-h-10 rounded-xl border border-[#141414] px-3 py-2 text-sm"
+          >
+            Add table
+          </button>
+          {anySeated ? (
+            <button
+              type="button"
+              onClick={() => onPick(null)}
+              className="min-h-10 rounded-xl px-3 py-2 text-sm text-[#5c5c5c]"
+            >
+              Move to not seated
+            </button>
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }
@@ -392,6 +606,21 @@ function removeTable(
   onPlan: (patch: Partial<PrintPlan>) => void,
 ) {
   onPlan({ tables: tables.filter((table) => table.id !== id) });
+}
+
+function moveTable(
+  tables: PrintTable[],
+  id: string,
+  delta: number,
+  onPlan: (patch: Partial<PrintPlan>) => void,
+) {
+  const from = tables.findIndex((table) => table.id === id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= tables.length) return;
+  const copy = [...tables];
+  const [row] = copy.splice(from, 1);
+  copy.splice(to, 0, row);
+  onPlan({ tables: copy });
 }
 
 function reorderTables(
