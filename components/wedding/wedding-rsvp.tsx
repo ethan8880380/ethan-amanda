@@ -79,6 +79,8 @@ interface GuestDraft {
   attending: Attendance | null;
   isPlusOne: boolean;
   nameLocked: boolean;
+  /** Saved placeholder ("Plus one") for an unnamed plus one, sent back if the name stays blank. */
+  fallbackName: string | null;
 }
 
 interface SelectedParty {
@@ -90,7 +92,16 @@ interface SelectedParty {
 type Status =
   | { kind: "idle" }
   | { kind: "error"; message: string }
+  // Reply is saved, but a plus one who's coming still needs a name before we "send" it.
+  | { kind: "needsName"; keys: string[] }
   | { kind: "success"; guests: GuestDraft[] };
+
+const PLACEHOLDER_NAME = /^(plus[\s-]?one|guest|\+1)$/i;
+
+function hasRealName(name: string) {
+  const trimmed = name.trim();
+  return Boolean(trimmed) && !PLACEHOLDER_NAME.test(trimmed);
+}
 
 const fieldClass =
   "w-full border-0 border-b border-ink/20 bg-transparent px-0 py-2 text-base text-ink placeholder:text-ink/35 transition-colors focus:border-blood focus:outline-none focus-visible:ring-0 aria-invalid:border-blood";
@@ -115,6 +126,7 @@ function emptyGuest(key: string): GuestDraft {
     attending: null,
     isPlusOne: false,
     nameLocked: false,
+    fallbackName: null,
   };
 }
 
@@ -122,10 +134,14 @@ function draftsFrom(snapshot?: WebsiteRsvpSnapshot | null): GuestDraft[] {
   if (!snapshot?.guests.length) return [emptyGuest("guest-1")];
 
   const lockInvited = snapshot.source === "manual";
-  return snapshot.guests.map((guest) => ({
+  return snapshot.guests.map((guest) => {
+    // An unnamed plus one shows an empty field (with a prompt) instead of the text "Plus one".
+    const unnamed = guest.isPlusOne && !hasRealName(guest.name);
+    return {
     key: guest.id,
     id: guest.id,
-    name: guest.name,
+    name: unnamed ? "" : guest.name,
+    fallbackName: unnamed ? guest.name.trim() || null : null,
     attending:
       guest.attending === true
         ? "yes"
@@ -134,7 +150,8 @@ function draftsFrom(snapshot?: WebsiteRsvpSnapshot | null): GuestDraft[] {
           : null,
     isPlusOne: guest.isPlusOne,
     nameLocked: lockInvited && !guest.isPlusOne,
-  }));
+    };
+  });
 }
 
 function formatNames(names: string[]) {
@@ -334,11 +351,30 @@ export function WeddingRsvp({ initialRsvp = null }: WeddingRsvpProps) {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    submitReply();
+  }
+
+  function submitReply(options?: { withoutNames?: boolean }) {
     const guestInput = guests.map((guest) => ({
       id: guest.id,
-      name: guest.name,
+      // A plus one left blank keeps their saved placeholder so the reply still saves.
+      name:
+        guest.isPlusOne && !guest.name.trim()
+          ? guest.fallbackName || "Plus one"
+          : guest.name,
       attending: guest.attending,
     }));
+    const unnamedComing =
+      mode === "group"
+        ? guests.filter(
+            (guest) =>
+              guest.isPlusOne &&
+              guest.attending === "yes" &&
+              !hasRealName(guest.name),
+          )
+        : [];
+    // Save now, but hold the thank-you and emails until they name their plus one.
+    const draft = unnamedComing.length > 0 && !options?.withoutNames;
 
     if (mode === "group") {
       if (!party) {
@@ -376,6 +412,7 @@ export function WeddingRsvp({ initialRsvp = null }: WeddingRsvpProps) {
               email,
               notes,
               guests: guestInput,
+              draft,
             })
           : await submitWeddingRSVP({
               email,
@@ -383,10 +420,25 @@ export function WeddingRsvp({ initialRsvp = null }: WeddingRsvpProps) {
               guests: guestInput,
             });
 
-      if (result.success) {
+      if (result.success && draft) {
+        const keys = unnamedComing.map((guest) => guest.key);
+        setStatus({ kind: "needsName", keys });
+        window.requestAnimationFrame(() => {
+          document
+            .getElementById(`${baseId}-${keys[0]}-name`)
+            ?.focus({ preventScroll: false });
+        });
+      } else if (result.success) {
         markWeddingRsvpComplete();
         setCanUpdate(true);
-        setStatus({ kind: "success", guests });
+        setStatus({
+          kind: "success",
+          guests: guests.map((guest) =>
+            guest.isPlusOne && !hasRealName(guest.name)
+              ? { ...guest, name: "your plus one" }
+              : guest,
+          ),
+        });
       } else {
         setStatus({
           kind: "error",
@@ -428,6 +480,10 @@ export function WeddingRsvp({ initialRsvp = null }: WeddingRsvpProps) {
   }
 
   const isSuccess = status.kind === "success";
+  const needsNameFor = (guest: GuestDraft) =>
+    status.kind === "needsName" &&
+    status.keys.includes(guest.key) &&
+    !hasRealName(guest.name);
   const showSearch = mode === "find" && !isSuccess;
   const step: SheetStep = isSuccess ? "thanks" : mode === "find" ? "find" : "form";
   const [stepMotion, setStepMotion] = useState({ step, direction: 1 });
@@ -957,10 +1013,22 @@ export function WeddingRsvp({ initialRsvp = null }: WeddingRsvpProps) {
                                 type="text"
                                 autoComplete={index === 0 ? "name" : "off"}
                                 placeholder={
-                                  guest.isPlusOne ? "Plus one" : "Name"
+                                  guest.isPlusOne ? "Plus one's name" : "Name"
+                                }
+                                aria-invalid={needsNameFor(guest) || undefined}
+                                aria-describedby={
+                                  needsNameFor(guest) ? `${nameId}-hint` : undefined
                                 }
                                 className={fieldClass}
                               />
+                              {needsNameFor(guest) ? (
+                                <p
+                                  id={`${nameId}-hint`}
+                                  className="mt-1 text-xs text-blood"
+                                >
+                                  What&rsquo;s your plus one&rsquo;s name?
+                                </p>
+                              ) : null}
                             </>
                           )}
                           {!guest.id && guests.length > 1 ? (
@@ -1055,6 +1123,16 @@ export function WeddingRsvp({ initialRsvp = null }: WeddingRsvpProps) {
                   </p>
                 ) : null}
 
+                {status.kind === "needsName" ? (
+                  <p
+                    role="status"
+                    className="border-l-2 border-blood pl-3 text-sm leading-relaxed text-ink"
+                  >
+                    Almost done. Add your plus one&rsquo;s name above, then send
+                    your RSVP.
+                  </p>
+                ) : null}
+
                 <button
                   type="submit"
                   disabled={isPending}
@@ -1066,6 +1144,17 @@ export function WeddingRsvp({ initialRsvp = null }: WeddingRsvpProps) {
                       ? "Update RSVP"
                       : `Send ${hero.cta}`}
                 </button>
+
+                {status.kind === "needsName" ? (
+                  <button
+                    type="button"
+                    disabled={isPending}
+                    onClick={() => submitReply({ withoutNames: true })}
+                    className={cn(outlineButtonClass, "mx-auto block")}
+                  >
+                    I don&rsquo;t know their name yet
+                  </button>
+                ) : null}
               </form>
             </motion.div>
             )}

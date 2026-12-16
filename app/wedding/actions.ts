@@ -242,6 +242,11 @@ export async function submitGroupRsvp(input: {
     name: string;
     attending: "yes" | "no" | null;
   }>;
+  /**
+   * Save the reply but hold the emails: used when a plus one is coming but
+   * still needs a name. The final send (with the name) re-saves and emails.
+   */
+  draft?: boolean;
 }): Promise<WeddingRSVPResult> {
   const validated = validateGroupRsvp(input);
   if (!validated.ok) return { success: false, error: validated.error };
@@ -382,6 +387,11 @@ export async function submitGroupRsvp(input: {
 
     const jar = await cookies();
     jar.set(RSVP_COOKIE, party.access_token, rsvpCookieOptions());
+
+    if (input.draft) {
+      revalidatePath("/plan", "layout");
+      return { success: true };
+    }
 
     const partyName =
       party.party_name?.trim() ||
